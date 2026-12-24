@@ -1,0 +1,8 @@
+thuatToan,loai,tenFile,soThanhPho,lan1,lan2,lan3,lan4,lan5,trungBinh_ms,doLechChuan_ms,soPhepToan,ketQua,them
+Vet-Can,random,tests/input_1.txt,5,0.0192,0.0162,0.0156,0.0159,0.0181,0.0170,0.0016,284,204,24
+Vet-Can,random,tests/input_2.txt,6,0.0764,0.0578,0.0561,0.0675,0.0732,0.0662,0.0090,1750,214,120
+Vet-Can,random,tests/input_3.txt,8,2.8302,2.8792,3.1737,3.2184,2.9092,3.0021,0.1799,100940,276,5040
+Vet-Can,random,tests/input_4.txt,10,288.6072,256.8819,246.6692,248.2591,278.9735,263.8782,18.8974,9240570,255,362880
+Vet-Can,worst,tests/worst_1.txt,6,0.1324,0.0983,0.0735,0.1290,0.0635,0.0993,0.0313,1750,431,120
+Vet-Can,worst,tests/worst_2.txt,8,3.3383,3.2263,2.9183,3.9913,3.9706,3.4890,0.4748,100940,635,5040
+Vet-Can,worst,tests/worst_3.txt,10,283.8840,280.0634,281.6876,284.1116,257.8771,277.5247,11.1089,9240570,835,362880

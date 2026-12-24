@@ -2,22 +2,9 @@
  * ============================================================================
  * DE 2: BAI TOAN NGUOI BAN HANG (TSP) - QUY HOACH DONG HELD-KARP
  * ============================================================================
- * 1. Y tuong cot loi:
- *    - Luu ket qua toi uu cua tung bai toan con vao bang dp[mask][u]:
- *      chi phi nho nhat di tu dinh 0, qua tap dinh trong mask, ket thuc tai u.
- *    - mask la so nguyen n bit (bit thu i = 1 nghia la da tham thanh pho i).
- *
- * 2. Cach hoat dong:
- *    - Khoi tao: dp[1][0] = 0 (bat dau tai thanh pho 1 - chi so 0).
- *    - Duyet mask tu 1 den (2^n - 1); voi moi u trong mask, thu mo rong sang
- *      dinh v chua co trong mask va cap nhat dp[mask | (1 << v)][v].
- *    - Khi mask day du (2^n - 1), chon dinh cuoi u != 0 co dp + cost[u][0]
- *      nho nhat roi truy vet nguoc qua mang parent.
- *
- * 3. Do phuc tap:
- *    - Thoi gian: O(n^2 * 2^n), Theta(n^2 * 2^n), Omega(n^2 * 2^n) — duyet
- *      toan bo 2^(n-1) tap con co dinh 0, moi tap xet O(n^2) cap (u, v).
- *    - Khong gian: Theta(n * 2^n) cho bang dp va bang truy vet parent.
+ * Y tuong: dp[matBinh][thanhPho] la chi phi nho nhat khi bat dau o 0,
+ * da di qua cac thanh pho trong matBinh va dang dung tai thanhPho.
+ * matBinh la so nguyen ma bit thu i bang 1 neu da di qua thanh pho i.
  * ============================================================================
  */
 
@@ -26,187 +13,318 @@
 #include <vector>
 #include <string>
 #include <cmath>
-#include <algorithm>
 #include <chrono>
 #include <iomanip>
 #include <direct.h>
 
 using namespace std;
 
-const long long INF = 1000000000000000LL;
-const int RUNS = 5;
+const long long VO_CUC = 1000000000000000LL;
+const int SO_LAN_CHAY = 5;
+const int GIOI_HAN_MS = 1000;
 
-// Doc du lieu ma tran chi phi n x n tu file
-bool readFile(const string& fileName, int& n, vector<vector<long long>>& cost) {
-    ifstream fin(fileName.c_str());
-    if (!fin.is_open()) return false;
+// Ma tran chi phi doc tu file test
+struct MaTran {
+    int soThanhPho;
+    vector<vector<long long>> chiPhi;
+};
 
-    fin >> n;
-    if (n <= 1 || n > 22) return false;
+// Ket qua giai bai toan
+struct KetQua {
+    long long chiPhiNhoNhat;
+    vector<int> hanhTrinh;
+    long long soPhepToan;
+    long long giaTriThem; // cot "them" trong CSV: de bang 0
+    bool quaThoiGian;     // true neu bi ngat vi chay qua gioi han
+};
 
-    cost.assign(n, vector<long long>(n, INF));
-    for (int i = 0; i < n; i++) {
-        for (int j = 0; j < n; j++) {
-            long long w;
-            fin >> w;
-            if (i == j) {
-                cost[i][j] = 0;
-            } else if (w > 0) {
-                cost[i][j] = w;
+// Ket qua sau khi do thoi gian chay nhieu lan
+struct KetQuaDo {
+    vector<double> cacLanChay;
+    double trungBinh;
+    double doLechChuan;
+    KetQua ketQua;
+    bool biNgat; // true neu bi ngat vi chay qua gioi han
+};
+
+// Quan ly viec doc file test va ghi ket qua ra CSV
+class DocTep {
+public:
+    // Danh sach 15 file test: 10 file random, 5 file worst
+    static vector<string> danhSachTep() {
+        vector<string> ds;
+        for (int i = 1; i <= 10; i++)
+            ds.push_back("tests/input_" + to_string(i) + ".txt");
+        for (int i = 1; i <= 5; i++)
+            ds.push_back("tests/worst_" + to_string(i) + ".txt");
+        return ds;
+    }
+
+    // Loai cua file test: 10 file dau la "random", 5 file sau la "worst"
+    static string loaiTep(int viTri) {
+        if (viTri < 10) return "random";
+        return "worst";
+    }
+
+    // Doc ma tran chi phi tu file
+    static bool docMaTran(const string& tenTep, MaTran& maTran) {
+        ifstream tep(tenTep.c_str());
+        if (!tep.is_open()) return false;
+        if (!(tep >> maTran.soThanhPho)) return false;
+
+        int n = maTran.soThanhPho;
+        if (n <= 1 || n > 22) return false;
+
+        maTran.chiPhi.assign(n, vector<long long>(n, VO_CUC));
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+                long long trongSo;
+                tep >> trongSo;
+                if (i == j) maTran.chiPhi[i][j] = 0;
+                else if (trongSo > 0) maTran.chiPhi[i][j] = trongSo;
             }
         }
+        return true;
     }
-    fin.close();
-    return true;
-}
 
-// Giai TSP bang Quy hoach dong Held-Karp
-void solveHeldKarp(int n, const vector<vector<long long>>& cost,
-                   long long& result, vector<int>& bestPath, long long& ops) {
-    int totalMasks = 1 << n;
-    vector<vector<long long>> dp(totalMasks, vector<long long>(n, INF));
-    vector<vector<int>> parent(totalMasks, vector<int>(n, -1));
+    // Mo file CSV va ghi dong tieu de
+    static bool moTepCSV(const string& tenTep, ofstream& tep) {
+        tep.open(tenTep.c_str());
+        if (!tep.is_open()) return false;
 
-    ops = 0;
-    dp[1][0] = 0;
+        tep << "thuatToan,loai,tenFile,soThanhPho,lan1,lan2,lan3,lan4,lan5,"
+               "trungBinh_ms,doLechChuan_ms,soPhepToan,ketQua,them\n";
+        return true;
+    }
 
-    for (int mask = 1; mask < totalMasks; mask++) {
-        if ((mask & 1) == 0) continue; // Chi xet tap chua dinh xuat phat 0
+    // Ghi mot dong ket qua vao file CSV
+    static void ghiDongCSV(ofstream& tep, const string& tenThuatToan,
+                           const string& loai, const string& tenTep,
+                           int soThanhPho, const KetQuaDo& kq) {
+        tep << tenThuatToan << "," << loai << "," << tenTep << "," << soThanhPho;
+        for (int i = 0; i < (int)kq.cacLanChay.size(); i++)
+            tep << "," << fixed << setprecision(4) << kq.cacLanChay[i];
+        tep << "," << kq.trungBinh << "," << kq.doLechChuan << ","
+            << kq.ketQua.soPhepToan << "," << kq.ketQua.chiPhiNhoNhat << ","
+            << kq.ketQua.giaTriThem << "\n";
+    }
+};
 
-        for (int u = 0; u < n; u++) {
-            if (dp[mask][u] >= INF) continue;
+// Giai bai toan TSP bang Quy hoach dong Held-Karp
+class HeldKarp {
+public:
+    HeldKarp(const MaTran& duLieu, int gioiHan)
+        : maTran(duLieu), soThanhPho(duLieu.soThanhPho),
+          soMatBinh(1 << duLieu.soThanhPho),
+          dp(soMatBinh, vector<long long>(duLieu.soThanhPho, VO_CUC)),
+          truoc(soMatBinh, vector<int>(duLieu.soThanhPho, -1)),
+          soPhepToan(0), gioiHanMs(gioiHan), soLanKiemTra(0), quaThoiGian(false) {}
 
-            for (int v = 0; v < n; v++) {
-                ops++; // Dem phep kiem tra va chuyen trang thai
-                if ((mask & (1 << v)) != 0) continue;
-                if (cost[u][v] >= INF) continue;
+    KetQua giai() {
+        batDau = chrono::high_resolution_clock::now();
+        dp[1][0] = 0; // bat dau o thanh pho 0, matBinh chi co bit 0
 
-                int nextMask = mask | (1 << v);
-                long long newCost = dp[mask][u] + cost[u][v];
-                if (newCost < dp[nextMask][v]) {
-                    dp[nextMask][v] = newCost;
-                    parent[nextMask][v] = u;
+        // Dien bang dp: tu matBinh hien tai mo rong sang thanh pho chua tham
+        for (int matBinh = 1; matBinh < soMatBinh; matBinh++) {
+            if (hetGio()) return taoKetQua(VO_CUC, vector<int>());
+            if ((matBinh & 1) == 0) continue; // luon phai chua thanh pho 0
+
+            for (int tu = 0; tu < soThanhPho; tu++) {
+                if (dp[matBinh][tu] >= VO_CUC) continue;
+
+                for (int den = 0; den < soThanhPho; den++) {
+                    soPhepToan++; // dem phep kiem tra va chuyen trang thai
+                    if (matBinh & (1 << den)) continue; // thanh pho den da di qua
+                    if (maTran.chiPhi[tu][den] >= VO_CUC) continue;
+
+                    int matBinhMoi = matBinh | (1 << den);
+                    long long chiPhiMoi = dp[matBinh][tu] + maTran.chiPhi[tu][den];
+                    if (chiPhiMoi < dp[matBinhMoi][den]) {
+                        dp[matBinhMoi][den] = chiPhiMoi;
+                        truoc[matBinhMoi][den] = tu; // luu de truy vet sau
+                    }
                 }
             }
         }
-    }
 
-    int fullMask = totalMasks - 1;
-    result = INF;
-    int lastNode = -1;
-
-    for (int u = 1; u < n; u++) {
-        ops++;
-        if (dp[fullMask][u] >= INF || cost[u][0] >= INF) continue;
-        long long total = dp[fullMask][u] + cost[u][0];
-        if (total < result) {
-            result = total;
-            lastNode = u;
+        // Chon thanh pho cuoi de tro ve thanh pho 0
+        int matBinhDayDu = soMatBinh - 1;
+        long long chiPhiNhoNhat = VO_CUC;
+        int thanhPhoCuoi = -1;
+        for (int u = 1; u < soThanhPho; u++) {
+            soPhepToan++;
+            if (dp[matBinhDayDu][u] >= VO_CUC) continue;
+            if (maTran.chiPhi[u][0] >= VO_CUC) continue;
+            long long tong = dp[matBinhDayDu][u] + maTran.chiPhi[u][0];
+            if (tong < chiPhiNhoNhat) {
+                chiPhiNhoNhat = tong;
+                thanhPhoCuoi = u;
+            }
         }
+
+        vector<int> hanhTrinh;
+        if (thanhPhoCuoi != -1) hanhTrinh = truyHanhTrinh(thanhPhoCuoi);
+        return taoKetQua(chiPhiNhoNhat, hanhTrinh);
     }
 
-    bestPath.clear();
-    if (lastNode == -1) return;
+private:
+    const MaTran& maTran;
+    int soThanhPho;
+    int soMatBinh;
+    vector<vector<long long>> dp;
+    vector<vector<int>> truoc; // truoc[matBinh][u] la thanh pho dung truoc u
+    long long soPhepToan;
+    double gioiHanMs;
+    chrono::high_resolution_clock::time_point batDau;
+    long long soLanKiemTra;
+    bool quaThoiGian;
 
-    // Truy vet nguoc tu lastNode ve 0
-    int curMask = fullMask;
-    int u = lastNode;
-    while (u != -1) {
-        bestPath.push_back(u);
-        int prev = parent[curMask][u];
-        curMask ^= (1 << u);
-        u = prev;
+    KetQua taoKetQua(long long chiPhiNhoNhat, const vector<int>& hanhTrinh) {
+        KetQua kq;
+        kq.chiPhiNhoNhat = chiPhiNhoNhat;
+        kq.hanhTrinh = hanhTrinh;
+        kq.soPhepToan = soPhepToan;
+        kq.giaTriThem = 0;
+        kq.quaThoiGian = quaThoiGian;
+        return kq;
     }
-    reverse(bestPath.begin(), bestPath.end());
-    bestPath.push_back(0);
-}
 
-// Tinh gia tri trung binh
-double calcMean(const double times[], int count) {
-    double sum = 0;
-    for (int i = 0; i < count; i++) sum += times[i];
-    return sum / count;
-}
+    // Cu 100000 lan goi moi xem dong ho mot lan cho do ton thoi gian
+    bool hetGio() {
+        soLanKiemTra++;
+        if (soLanKiemTra < 100000) return quaThoiGian;
+        soLanKiemTra = 0;
+        auto bayGio = chrono::high_resolution_clock::now();
+        double daChay = chrono::duration<double, milli>(bayGio - batDau).count();
+        if (daChay > gioiHanMs) quaThoiGian = true;
+        return quaThoiGian;
+    }
 
-// Tinh do lech chuan mau
-double calcStdDev(const double times[], int count, double avgTime) {
-    if (count <= 1) return 0;
-    double sumSq = 0;
-    for (int i = 0; i < count; i++) {
-        double diff = times[i] - avgTime;
-        sumSq += diff * diff;
+    // Di nguoc theo mang "truoc" tu thanh pho cuoi ve thanh pho 0
+    vector<int> truyHanhTrinh(int thanhPhoCuoi) {
+        vector<int> duong;
+        int matBinh = soMatBinh - 1;
+        int u = thanhPhoCuoi;
+        while (u != -1) {
+            duong.push_back(u);
+            int uTruoc = truoc[matBinh][u];
+            matBinh ^= (1 << u); // bo bit cua u khoi tap da tham
+            u = uTruoc;
+        }
+        // Dao nguoc de duoc thu tu xuat phat tu 0, sau do them 0 de khep kin
+        vector<int> hanhTrinh;
+        for (int i = (int)duong.size() - 1; i >= 0; i--)
+            hanhTrinh.push_back(duong[i]);
+        hanhTrinh.push_back(0);
+        return hanhTrinh;
     }
-    return sqrt(sumSq / (count - 1));
-}
+};
 
-// In ket qua ra man hinh
-void printResult(const string& fileName, int n, long long result,
-                 const vector<int>& bestPath, double avgTime, double stdDev, long long ops) {
-    cout << "File: " << fileName << " (n = " << n << ")\n";
-    if (result >= INF || bestPath.empty()) {
-        cout << "  -> Khong tim thay hanh trinh hop le!\n\n";
-        return;
+// Do thoi gian, tinh thong ke va in ket qua
+class ThongKe {
+public:
+    // Chay Held-Karp nhieu lan va do thoi gian moi lan
+    static KetQuaDo doNhieuLan(const MaTran& maTran, int soLan = SO_LAN_CHAY) {
+        KetQuaDo kq;
+        kq.biNgat = false;
+        for (int lan = 0; lan < soLan; lan++) {
+            auto batDau = chrono::high_resolution_clock::now();
+            HeldKarp baiGiai(maTran, GIOI_HAN_MS);
+            KetQua ketQua = baiGiai.giai();
+            auto ketThuc = chrono::high_resolution_clock::now();
+
+            double thoiGian = chrono::duration<double, milli>(ketThuc - batDau).count();
+            kq.cacLanChay.push_back(thoiGian);
+            kq.ketQua = ketQua;
+
+            // Neu lan nay bi ngat thi khong chay tiep cac lan con lai
+            if (ketQua.quaThoiGian) {
+                kq.biNgat = true;
+                break;
+            }
+        }
+        if (kq.biNgat) {
+            kq.trungBinh = 0;
+            kq.doLechChuan = 0;
+            return kq;
+        }
+        kq.trungBinh = tinhTrungBinh(kq.cacLanChay);
+        kq.doLechChuan = tinhDoLechChuan(kq.cacLanChay, kq.trungBinh);
+        return kq;
     }
-    cout << "  -> Chi phi toi uu: " << result << "\n";
-    cout << "  -> Hanh trinh: ";
-    for (int i = 0; i < (int)bestPath.size(); i++) {
-        cout << (bestPath[i] + 1);
-        if (i + 1 < (int)bestPath.size()) cout << " -> ";
+
+    // In ket qua ra man hinh
+    static void inKetQua(const string& tenTep, int soThanhPho,
+                         const KetQuaDo& kq, const string& moTaThem) {
+        cout << "File: " << tenTep << " (n = " << soThanhPho << ")\n";
+        if (kq.ketQua.chiPhiNhoNhat >= VO_CUC || kq.ketQua.hanhTrinh.empty()) {
+            cout << "  -> Khong tim thay hanh trinh hop le!\n\n";
+            return;
+        }
+
+        cout << "  -> Chi phi toi uu: " << kq.ketQua.chiPhiNhoNhat << "\n";
+        cout << "  -> Hanh trinh: ";
+        for (int i = 0; i < (int)kq.ketQua.hanhTrinh.size(); i++) {
+            if (i > 0) cout << " -> ";
+            cout << (kq.ketQua.hanhTrinh[i] + 1);
+        }
+        cout << "\n";
+        cout << fixed << setprecision(4);
+        cout << "  -> Thoi gian TB (5 lan): " << kq.trungBinh
+             << " +/- " << kq.doLechChuan << " ms\n";
+        cout << "  -> So phep toan co ban: " << kq.ketQua.soPhepToan;
+        if (!moTaThem.empty()) cout << " " << moTaThem;
+        cout << "\n\n";
     }
-    cout << "\n";
-    cout << fixed << setprecision(4);
-    cout << "  -> Thoi gian TB (5 lan): " << avgTime << " +/- " << stdDev << " ms\n";
-    cout << "  -> So phep toan co ban: " << ops << "\n\n";
-}
+
+private:
+    // Tinh gia tri trung binh
+    static double tinhTrungBinh(const vector<double>& cacSo) {
+        double tong = 0;
+        for (int i = 0; i < (int)cacSo.size(); i++) tong += cacSo[i];
+        return tong / cacSo.size();
+    }
+
+    // Tinh do lech chuan mau
+    static double tinhDoLechChuan(const vector<double>& cacSo, double trungBinh) {
+        if (cacSo.size() <= 1) return 0;
+        double tongBinhPhuong = 0;
+        for (int i = 0; i < (int)cacSo.size(); i++) {
+            double lech = cacSo[i] - trungBinh;
+            tongBinhPhuong += lech * lech;
+        }
+        return sqrt(tongBinhPhuong / (cacSo.size() - 1));
+    }
+};
 
 int main() {
     _mkdir("results");
-    ofstream csv("results/held_karp.csv");
-    csv << "algorithm,type,file,n,run1,run2,run3,run4,run5,avgTime_ms,stdDev_ms,ops,result,extra\n";
-
-    string files[15];
-    string types[15];
-    for (int i = 0; i < 10; i++) {
-        files[i] = "tests/input_" + to_string(i + 1) + ".txt";
-        types[i] = "random";
-    }
-    for (int i = 0; i < 5; i++) {
-        files[10 + i] = "tests/worst_" + to_string(i + 1) + ".txt";
-        types[10 + i] = "worst";
-    }
+    ofstream tepCSV;
+    if (!DocTep::moTepCSV("results/held_karp.csv", tepCSV)) return 1;
 
     cout << "=== QUY HOACH DONG HELD-KARP (O(n^2 * 2^n)) - LAP 5 LAN ===\n\n";
-    int found = 0;
+    int soTepDocDuoc = 0;
+    vector<string> danhSach = DocTep::danhSachTep();
 
-    for (int idx = 0; idx < 15; idx++) {
-        int n = 0;
-        vector<vector<long long>> cost;
-        if (!readFile(files[idx], n, cost)) continue;
-        found++;
+    for (int i = 0; i < (int)danhSach.size(); i++) {
+        string tenTep = danhSach[i];
+        MaTran maTran;
+        if (!DocTep::docMaTran(tenTep, maTran)) continue;
+        soTepDocDuoc++;
 
-        double times[RUNS];
-        long long result = INF;
-        long long ops = 0;
-        vector<int> bestPath;
-
-        for (int r = 0; r < RUNS; r++) {
-            auto start = chrono::high_resolution_clock::now();
-            solveHeldKarp(n, cost, result, bestPath, ops);
-            auto finish = chrono::high_resolution_clock::now();
-            times[r] = chrono::duration<double, milli>(finish - start).count();
+        int n = maTran.soThanhPho;
+        KetQuaDo kq = ThongKe::doNhieuLan(maTran);
+        if (kq.biNgat) {
+            cout << "File: " << tenTep << " (n = " << n
+                 << ") -> Bo qua (chay qua gioi han " << GIOI_HAN_MS << " ms)\n\n";
+            continue;
         }
-
-        double avgTime = calcMean(times, RUNS);
-        double stdDev = calcStdDev(times, RUNS, avgTime);
-        printResult(files[idx], n, result, bestPath, avgTime, stdDev, ops);
-
-        csv << "Held-Karp," << types[idx] << "," << files[idx] << "," << n;
-        for (int r = 0; r < RUNS; r++) csv << "," << fixed << setprecision(4) << times[r];
-        csv << "," << avgTime << "," << stdDev << "," << ops << "," << result << ",0\n";
+        ThongKe::inKetQua(tenTep, n, kq, "");
+        DocTep::ghiDongCSV(tepCSV, "Held-Karp", DocTep::loaiTep(i), tenTep, n, kq);
     }
 
-    csv.close();
-    if (found == 0) {
+    tepCSV.close();
+    if (soTepDocDuoc == 0) {
         cout << "Khong tim thay file test nao trong 'tests/'. Hay chay genTest.exe truoc!\n";
         return 1;
     }
